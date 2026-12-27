@@ -25,13 +25,16 @@ object PlaybackNetworkRecovery {
     const val START_STALL_LIMIT_MS = 120_000L
     private const val POSITION_JITTER_MS = 1_000L
 
+    // Checks run every 250 ms, so a longer gap means the system suspended the app and no attempt could run.
+    private const val MAX_CHECK_GAP_MS = 2_000L
+
     fun handles(category: PlaybackFailureCategory): Boolean =
         category == PlaybackFailureCategory.NETWORK || category == PlaybackFailureCategory.TIMEOUT
 
     fun handles(
         failure: PlaybackFailure,
         preparationCategory: PlaybackFailureCategory,
-    ): Boolean = failure.isMediaSourceFailure && (handles(failure.category) || handles(preparationCategory))
+    ): Boolean = handles(preparationCategory) || (failure.isMediaSourceFailure && handles(failure.category))
 
     suspend fun recover(
         isCurrent: () -> Boolean,
@@ -96,8 +99,8 @@ object PlaybackNetworkRecovery {
                         pausedAttemptRevision = pausedRevision
                     }
                     val position = positionMs()
-                    val sinceLastCheckMs = now - previousTime
-                    // A stalled desktop clock swings between its measured and estimated position, so only a position past the
+                    val sinceLastCheckMs = (now - previousTime).coerceAtMost(MAX_CHECK_GAP_MS)
+                    // A stalling desktop clock steps back from its estimated to its measured position, so only a position past the
                     // furthest one is progress. A larger step back is a seek.
                     val moved = position > furthestPosition || position < furthestPosition - POSITION_JITTER_MS
                     stalledMs = if (!wantsPlayback() || moved) 0L else stalledMs + sinceLastCheckMs

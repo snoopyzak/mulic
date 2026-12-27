@@ -115,6 +115,7 @@ import com.metrolist.shared.discord.DiscordRpcManager
 import com.metrolist.shared.discord.PresenceStatus
 import com.metrolist.shared.discord.discordPlaybackTimestamps
 import com.metrolist.shared.discord.resolveDiscordButtonLabel
+import com.metrolist.shared.discord.resolveDiscordPlaylistName
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.playback_unable_to_play_queued_track
 import com.metrolist.shared.generated.resources.search_no_results
@@ -409,6 +410,7 @@ class MusicService :
     private val audioCacheManager: AudioCacheManager by inject()
     private val musicVideoResolver: MusicVideoResolver by inject()
     private val database: MusicDatabase by inject()
+    private val playerConnection: PlayerConnection by inject()
     private val widgetManager: MetrolistWidgetManager by inject()
 
     lateinit var player: AndroidPlaybackPlayer
@@ -539,6 +541,8 @@ class MusicService :
     val isReconnecting = MutableStateFlow(false)
     val isPlaybackLoading: StateFlow<Boolean> get() = queueCoordinator.isPlaybackLoading
     val queueTitle: StateFlow<String?> get() = queueCoordinator.queueTitle
+    private val _discordPlaylistName = MutableStateFlow<String?>(null)
+    val discordPlaylistName = _discordPlaylistName.asStateFlow()
 
     internal fun setQueueTitleFromRemote(title: String?) = queueCoordinator.setTitle(title)
 
@@ -662,7 +666,11 @@ class MusicService :
         if (!(application as App).ensureBoundServiceInfrastructure()) return null
         initializePlaybackIfNeeded()
         if (!::player.isInitialized) return null
-        return if (intent?.getBooleanExtra("internal_bind", false) == true) binder else super.onBind(intent)
+        if (intent?.getBooleanExtra("internal_bind", false) == true) return binder
+        // System media controls and cars can bind and unbind every few seconds. Without the app's own binding, each round
+        // would build and tear down the whole player.
+        if (running.value) playerConnection.ensureConnected()
+        return super.onBind(intent)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
@@ -1593,6 +1601,20 @@ class MusicService :
         }
         serviceScope.launch {
             combine(
+                player.queueState,
+                player.currentSong,
+                queueTitle,
+                queueCoordinator.explicitRadioQueue,
+                AndroidListenTogetherManager.isGuestPlaybackLockedFlow,
+            ) { _, _, _, _, _ -> currentDiscordPlaylistName() }
+                .distinctUntilChanged()
+                .collect {
+                    _discordPlaylistName.value = it
+                    syncDiscordState()
+                }
+        }
+        serviceScope.launch {
+            combine(
                 snapshotFlow { Settings.shared.enableDiscordIntegration },
                 player.isPlaying,
                 listeningHistory.reportingEnabled,
@@ -2203,7 +2225,7 @@ class MusicService :
             error = failure.cause,
         )
         while (
-            !(failure.isMediaSourceFailure && failureCategory == PlaybackFailureCategory.NETWORK) &&
+            failureCategory != PlaybackFailureCategory.NETWORK &&
             budget.canStart(SystemClock.elapsedRealtime()) &&
             player.currentPlaybackInstanceId == failedPlaybackInstanceId &&
             player.latestQueuePlaybackRequestId == queueRequestId &&
@@ -2336,7 +2358,13 @@ class MusicService :
                 lastHttpStatusCode?.let(PlaybackFailureClassifier::fromHttpStatus)
                     ?: lastFailure.media3PlaybackFailureCategory()
             if (PlaybackRecoveryPolicy.requiresFreshUrl(failureCategory)) {
-                budget = budget.forPlaybackFailure(failure.playbackPositionMs, SystemClock.elapsedRealtime(), failureCategory)
+                budget =
+                    budget.forPlaybackFailure(
+                        failure.playbackPositionMs,
+                        SystemClock.elapsedRealtime(),
+                        failureCategory,
+                        duringRecovery = true,
+                    )
             }
         }
 
@@ -2579,7 +2607,9 @@ class MusicService :
             }
         }
         if (!PlaybackNetworkStateStore.current.connected && !request.song.isLocal &&
-            !request.song.id.startsWith("local_") && audioCacheManager.getCachedPlaybackResource(request.song, touch = false) == null
+            !request.song.id.startsWith("local_") &&
+            audioCacheManager.getCachedPlaybackResource(request.song, touch = false) == null &&
+            request.song.id !in sessionPreCachedSongIds(setOf(request.song.id))
         ) {
             if (stagedShouldCommit != null) return false
             if (!player.wantsPlayback || followsRemoteQueue() || offlineQueueTarget(request) != null) {
@@ -2848,7 +2878,7 @@ class MusicService :
                         resource,
                     )
                 if (PlaybackRecoveryPolicy.requiresFreshUrl(category)) {
-                    budget = budget.forPlaybackFailure(playbackPosition, SystemClock.elapsedRealtime(), category)
+                    budget = budget.forPlaybackFailure(playbackPosition, SystemClock.elapsedRealtime(), category, duringRecovery = true)
                 }
                 val decision =
                     PlaybackRecoveryPolicy.decide(
@@ -3001,6 +3031,25 @@ class MusicService :
         return true
     }
 
+    private fun sessionPreCachedSongIds(songIds: Set<String>): Set<String> {
+        if (songIds.isEmpty()) return emptySet()
+        val acceptsSessionCapture =
+            Settings.shared.devtoolsPlaybackClient == PlaybackClientCatalog.AUTOMATIC_ID ||
+                Settings.shared.devtoolsPlaybackClient == PlaybackClientCatalog.SABR_FIRST_ID
+        if (!acceptsSessionCapture) return emptySet()
+        val sessionFingerprint = GlobalYouTube.innerTube.sessionSnapshot().playbackSessionIdentityFingerprint()
+        return audioCacheManager.sessionPreCachedSongIds(songIds, playbackAudioQuality(), sessionFingerprint)
+    }
+
+    private suspend fun offlinePlayableSongIds(songIds: Set<String>): Set<String> {
+        if (songIds.isEmpty()) return emptySet()
+        val cached = audioCacheManager.cachedSongIds(songIds, readSpanProbe = true)
+        val remaining = songIds - cached
+        if (remaining.isEmpty()) return cached
+        val captured = sessionPreCachedSongIds(remaining)
+        return if (captured.isEmpty()) cached else cached + captured
+    }
+
     private suspend fun offlineAvailability(): suspend (String) -> Boolean {
         val ids =
             if (PlaybackNetworkStateStore.current.connected) {
@@ -3016,7 +3065,7 @@ class MusicService :
 
     /** The queue index of the next song that plays offline, and whether it lies backwards. */
     private suspend fun offlineQueueTarget(request: QueuePlaybackRequest): Pair<Int, Boolean>? {
-        val available = audioCacheManager.cachedSongIds(player.songQueue.value.mapTo(mutableSetOf()) { it.id }, readSpanProbe = true)
+        val available = offlinePlayableSongIds(player.songQueue.value.mapTo(mutableSetOf()) { it.id })
         // Read the queue after the lookup suspends, so a queue move meanwhile cannot shift the chosen index.
         val songs = player.songQueue.value
         val currentIndex = player.currentMediaItemIndex.value
@@ -4523,7 +4572,7 @@ class MusicService :
                             GlobalYouTubeRepository.instance
                                 .completePlaylistPage(page, applyContentFilters = false)
                                 .songs
-                                .fromPlaylist(queue.songs.firstOrNull()?.queuePlaylistId)
+                                .fromPlaylist(queue.songs.firstOrNull()?.queuePlaylist)
                         } ?: queue.songs
                     } else {
                         automotiveLibrary.resolveAddition(item)
@@ -4669,7 +4718,11 @@ class MusicService :
                             offlineAvailability(),
                         )
                     }
-                val songs = playable?.songs.orEmpty()
+                val songs =
+                    playable
+                        ?.songs
+                        .orEmpty()
+                        .withPlaylistTitle(requestedItem?.takeIf { songQueue != null }?.let(automotiveLibrary::playlistTitle))
                 automotivePlaybackRequestGate.resolve(
                     requestGeneration = requestGeneration,
                     mediaItems = songs.map(automotiveLibrary::playableItem),
@@ -4690,6 +4743,18 @@ class MusicService :
                 )
             }
         }
+    }
+
+    /** The name Discord shows for the current queue. A Listen Together guest's title comes from the host. */
+    private fun currentDiscordPlaylistName(): String? {
+        val queue = player.queueState.value
+        val song = queue.entries.getOrNull(queue.currentIndex)?.song ?: player.currentSong.value
+        return resolveDiscordPlaylistName(
+            playlist = song?.queuePlaylist,
+            albumName = (player.currentSong.value ?: song)?.album?.name,
+            queueTitle = queueTitle.value,
+            isRadioQueue = queueCoordinator.explicitRadioQueue.value && !AndroidListenTogetherManager.isGuestPlaybackLocked,
+        )
     }
 
     private fun syncDiscordState() {
@@ -4760,6 +4825,7 @@ class MusicService :
                 basicBtn1Label = getString(R.string.discord_button1_text_default),
                 basicBtn2Label = getString(R.string.discord_button2_text_default),
                 unknownAlbum = getString(R.string.discord_unknown_album),
+                playlistName = currentDiscordPlaylistName(),
             )
 
         DiscordRpcManager.setActivity(
