@@ -731,7 +731,7 @@ private fun SettingsPageList(
     LaunchedEffect(page.id, highlightedItemId, highlightedGroupIndex) {
         if (highlightedGroupIndex >= 0) listState.scrollToItem(highlightedGroupIndex)
     }
-    val hasPreview = page.id == SettingsPageId.LYRICS
+    val hasPreview = page.id == SettingsPageId.LYRICS || page.id == SettingsPageId.LYRICS_DISPLAY
     val fixedPreview = hasPreview && !LocalIsTv.current
     val effectiveOnRefresh = onRefresh.takeIf { isPullToRefreshSupported && !LocalIsTv.current }
     BoxWithConstraints(Modifier.fillMaxSize().padding(top = if (fixedPreview) contentPadding.calculateTopPadding() else 0.dp)) {

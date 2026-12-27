@@ -6299,7 +6299,7 @@
     <string name="settings_layout_display">Layout &amp; display</string>
     <string name="settings_layout_display_description">Library grid, list layout, and display density</string>
     <string name="settings_sound_effects">Sound &amp; effects</string>
-    <string name="settings_sound_effects_description">Equalizer, loudness, crossfade, speed, and pitch</string>
+    <string name="settings_sound_effects_description">Equalizer, loudness, and crossfade</string>
     <string name="settings_devices_casting">Devices &amp; casting</string>
     <string name="settings_devices_casting_description">Cast options, screen wake, and device behavior</string>
     <string name="settings_content_filters">Content filters</string>
