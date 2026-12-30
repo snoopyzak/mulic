@@ -279,7 +279,7 @@ internal fun MulicDesktopCloudSyncSection(
                         title = { Text(stringResource(Res.string.mulic_drive_sync_disconnect)) },
                         description = { Text(stringResource(Res.string.mulic_drive_sync_disconnect_desc)) },
                         enabled = !isBusy,
-                        onClick = { MulicDesktopDriveSyncManager.disconnect() },
+                        onClick = { scope.launch { MulicDesktopDriveSyncManager.disconnect() } },
                     ),
                 )
             }

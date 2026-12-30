@@ -146,6 +146,23 @@ fun CircularWavyProgressIndicator(modifier: Modifier = Modifier) {
     MaterialCircularWavyProgressIndicator(modifier = modifier, amplitude = if (squigglyShapesEnabled) 1f else 0f)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun CircularWavyProgressIndicator(
+    progress: () -> Float,
+    modifier: Modifier = Modifier,
+    color: Color = WavyProgressIndicatorDefaults.indicatorColor,
+    trackColor: Color = WavyProgressIndicatorDefaults.trackColor,
+) {
+    MaterialCircularWavyProgressIndicator(
+        progress = progress,
+        modifier = modifier,
+        color = color,
+        trackColor = trackColor,
+        amplitude = if (squigglyShapesEnabled) WavyProgressIndicatorDefaults.indicatorAmplitude else NoWave,
+    )
+}
+
 /** Material's pull-to-refresh indicator: the shape-shifting one, or the plain spinner while squiggly shapes are off. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable

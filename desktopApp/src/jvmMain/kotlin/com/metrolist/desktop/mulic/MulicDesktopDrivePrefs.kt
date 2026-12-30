@@ -3,6 +3,7 @@ package com.metrolist.desktop.mulic
 import com.metrolist.shared.mulic.settingsEditedSince
 import com.metrolist.shared.utils.OsUtil
 import com.metrolist.shared.utils.XdgUtils
+import com.metrolist.shared.utils.moveReplacing
 import com.sun.jna.platform.win32.Crypt32Util
 import java.io.File
 import java.nio.file.Files
@@ -46,16 +47,23 @@ internal object MulicDesktopDrivePrefs {
     private fun save(props: Properties) {
         val target = file
         target.parentFile?.mkdirs()
-        target.outputStream().buffered().use { output ->
-            props.store(output, "Mulic Google Drive Sync")
-        }
-        if (!OsUtil.isWindows) {
-            runCatching {
-                Files.setPosixFilePermissions(
-                    target.toPath(),
-                    setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-                )
+        // Written next to the file and moved over it: closing the app mid-write would otherwise lose the sign-in and deletions.
+        val temporary = Files.createTempFile(target.parentFile.toPath(), "drive-sync-", ".tmp")
+        try {
+            temporary.toFile().outputStream().buffered().use { output ->
+                props.store(output, "Mulic Google Drive Sync")
             }
+            if (!OsUtil.isWindows) {
+                runCatching {
+                    Files.setPosixFilePermissions(
+                        temporary,
+                        setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                    )
+                }
+            }
+            moveReplacing(temporary, target.toPath())
+        } finally {
+            Files.deleteIfExists(temporary)
         }
     }
 

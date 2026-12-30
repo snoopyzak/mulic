@@ -16,6 +16,7 @@ import java.io.IOException
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLDecoder
@@ -42,7 +43,10 @@ internal object MulicDesktopDriveAuth {
     private const val TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
     private const val REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
     private const val EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
+    private const val CALLBACK_PATH = "/oauth2callback"
     private const val CALLBACK_TIMEOUT_MS = 180_000
+    private const val REQUEST_TIMEOUT_MS = 2_000
+    private const val SIGN_IN_TIMEOUT_MESSAGE = "Timed out waiting for Google sign-in in your browser."
 
     private val json = Json { ignoreUnknownKeys = true }
     private val client by lazy { sharedOkHttpClient.newBuilder().build() }
@@ -80,7 +84,7 @@ internal object MulicDesktopDriveAuth {
 
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { serverSocket ->
                 serverSocket.soTimeout = CALLBACK_TIMEOUT_MS
-                val redirectUri = "http://127.0.0.1:${serverSocket.localPort}/oauth2callback"
+                val redirectUri = "http://127.0.0.1:${serverSocket.localPort}$CALLBACK_PATH"
                 val scope = "${MulicDriveRestClient.DRIVE_APPDATA_SCOPE} $EMAIL_SCOPE"
                 val authUrl =
                     buildString {
@@ -161,12 +165,17 @@ internal object MulicDesktopDriveAuth {
             accessToken
         }
 
-    fun signOut() {
+    /** Forgets the account on this device and returns its token for [revoke]. */
+    fun signOut(): String? {
         val token = MulicDesktopDrivePrefs.refreshToken ?: cachedAccessToken
         cachedAccessToken = null
         accessTokenExpiryMs = 0L
         MulicDesktopDrivePrefs.refreshToken = null
-        if (!token.isNullOrBlank()) {
+        return token
+    }
+
+    suspend fun revoke(token: String) {
+        withContext(Dispatchers.IO) {
             runCatching {
                 val request =
                     Request
@@ -183,17 +192,8 @@ internal object MulicDesktopDriveAuth {
         serverSocket: ServerSocket,
         expectedState: String,
     ): String {
-        val socket =
-            try {
-                serverSocket.accept()
-            } catch (e: SocketTimeoutException) {
-                throw IOException("Timed out waiting for Google sign-in in your browser.", e)
-            }
+        val (socket, rawPath) = awaitCallback(serverSocket)
         socket.use { conn ->
-            conn.soTimeout = 10_000
-            val reader = BufferedReader(InputStreamReader(conn.getInputStream(), Charsets.UTF_8))
-            val requestLine = reader.readLine().orEmpty()
-            val rawPath = requestLine.split(" ").getOrNull(1).orEmpty()
             val query = rawPath.substringAfter("?", missingDelimiterValue = "")
             val params = parseQuery(query)
             val error = params["error"]
@@ -227,6 +227,42 @@ internal object MulicDesktopDriveAuth {
                 throw IOException(message)
             }
             return code.orEmpty()
+        }
+    }
+
+    /** Browsers may open idle connections or ask for a favicon first, so only the callback itself ends the wait. */
+    internal fun awaitCallback(serverSocket: ServerSocket): Pair<Socket, String> {
+        val deadline = System.nanoTime() + serverSocket.soTimeout * 1_000_000L
+        while (true) {
+            val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
+            if (remainingMs <= 0) throw IOException(SIGN_IN_TIMEOUT_MESSAGE)
+            serverSocket.soTimeout = remainingMs
+            val socket =
+                try {
+                    serverSocket.accept()
+                } catch (e: SocketTimeoutException) {
+                    throw IOException(SIGN_IN_TIMEOUT_MESSAGE, e)
+                }
+            val path =
+                try {
+                    socket.soTimeout = REQUEST_TIMEOUT_MS
+                    BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                        .readLine()
+                        ?.split(" ")
+                        ?.getOrNull(1)
+                } catch (_: IOException) {
+                    null
+                }
+            if (path != null && path.substringBefore("?") == CALLBACK_PATH) return socket to path
+            socket.use {
+                if (path != null) {
+                    runCatching {
+                        it.getOutputStream().write(
+                            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII),
+                        )
+                    }
+                }
+            }
         }
     }
 

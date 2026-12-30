@@ -42,7 +42,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
@@ -100,6 +99,7 @@ import com.metrolist.shared.generated.resources.thumbnail
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.previewThumbnailUrl
+import com.metrolist.shared.mulic.LoadingIndicator
 import com.metrolist.shared.playback.PendingSeekPosition
 import com.metrolist.shared.settings.PlayerType
 import com.metrolist.shared.settings.Settings

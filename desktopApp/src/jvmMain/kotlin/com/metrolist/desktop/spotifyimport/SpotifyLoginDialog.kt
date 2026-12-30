@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +47,7 @@ import com.metrolist.shared.generated.resources.spotify_login_waiting
 import com.metrolist.shared.generated.resources.spotify_session_read_failed
 import com.metrolist.shared.generated.resources.spotify_session_sign_in
 import com.metrolist.shared.generated.resources.webview_runtime_unavailable
+import com.metrolist.shared.mulic.LinearWavyProgressIndicator
 import com.metrolist.shared.playlistimport.awaitProviderCredentials
 import com.metrolist.shared.spotifyimport.spotifySessionCookie
 import com.metrolist.shared.ui.components.signInBlockedByOfflineMode
