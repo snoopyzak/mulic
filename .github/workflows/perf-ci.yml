@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - run: |
+          sudo apt-get update -q && sudo apt-get install -y -q python3-pil python3-xlib
           python3 .github/tests/test_desktop_launcher.py
           python3 -m unittest discover -s scripts/desktop-native-image -p 'test_*.py'
       - name: Native Image locale and heap options
