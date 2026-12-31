@@ -1,0 +1,82 @@
+name: Perf CI
+on: { push: { branches: [test/perf-ci] } }
+permissions: { contents: read }
+concurrency: { group: perf-ci, cancel-in-progress: true }
+env:
+  BASE: aa3a48190
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          python3 .github/tests/test_desktop_launcher.py
+          python3 -m unittest discover -s scripts/desktop-native-image -p 'test_*.py'
+      - name: Native Image locale and heap options
+        run: |
+          python3 scripts/desktop-native-image/toolchain.py --platform linux-x64 --cache $HOME/gc --destination $HOME/graal
+          . $GITHUB_ENV || true; export GRAALVM_HOME=$(grep GRAALVM_HOME $GITHUB_ENV | cut -d= -f2)
+          tags=$(cd scripts/desktop-native-image && python3 -c "import native_image; print(','.join(native_image.bundled_locales()))")
+          unset JAVA_TOOL_OPTIONS
+          mkdir l && $GRAALVM_HOME/bin/javac -d l .ci/Locales.java
+          $GRAALVM_HOME/bin/java -cp l Locales "$tags" > jvm.txt
+          for o in "-H:IncludeLocales=$tags" "-H:+IncludeAllLocales"; do
+            $GRAALVM_HOME/bin/native-image --no-fallback -Os --gc=serial $o -R:MaximumHeapSizePercent=25 -R:MinHeapSize=16m -R:MaxNewSize=16m -R:MaxHeapFree=8m -cp l -o loc Locales | tail -5
+            ls -l loc; ./loc -Duser.language=fr "$tags" > native.txt; diff jvm.txt native.txt && echo same
+          done
+  gradle:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, tasks: ":shared:desktopTest" }
+          - { os: ubuntu-latest, tasks: ":desktopApp:jvmTest" }
+          - { os: ubuntu-latest, tasks: ":desktopApp:ktlintCheck :shared:ktlintCheck --continue" }
+          - { os: macos-latest, tasks: ":shared:compileKotlinIosSimulatorArm64" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, fetch-depth: 0 }
+      - uses: ./.github/actions/desktop-ffmpeg
+        if: runner.os == 'Linux'
+        with: { platform: linux-x86_64 }
+      - uses: ./.github/actions/prepare-ci-gradle
+        with: { cache-scope: perf-ci, persist-configuration-cache: 'false' }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2t64 libdrm2 libegl1 libfontconfig1 libfreetype6 libgl1 libpulse0 libva-drm2 libva2 libx11-6 libxcb-shm0
+      - env: { JAVA_TOOL_OPTIONS: -Djava.awt.headless=true }
+        run: ./gradlew ${{ matrix.tasks }} --no-daemon "-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, fetch-depth: 0 }
+      - uses: ./.github/actions/desktop-ffmpeg
+        with: { platform: windows-x86_64 }
+      - uses: ./.github/actions/prepare-ci-gradle
+        with: { cache-scope: mulic-desktop-windows, persist-configuration-cache: 'false' }
+      - uses: ./.github/actions/generate-icons
+      - uses: actions/setup-dotnet@v4
+        with: { global-json-file: metro-wv2-helper/global.json }
+      - shell: pwsh
+        working-directory: metro-wv2-helper
+        run: dotnet publish metro-wv2-helper.csproj --configuration Release --runtime win-x64 --self-contained true --output ../desktopApp/src/desktopMain/resources/windows -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -p:PublishReadyToRun=true
+      - shell: bash
+        run: |
+          set -euo pipefail
+          b() { rm -f dist/Mulic-Desktop-Windows.zip; ./gradlew :desktopApp:assembleWindowsRelease -Pmetrolist.debug=false -Pmetrolist.verifyPackaging=true -Pmetrolist.desktop.arch=x86_64 --no-daemon --no-configuration-cache; mv dist/Mulic-Desktop-Windows.zip "$1"; }
+          b change.zip
+          git diff --name-only $BASE HEAD -- desktopApp shared | xargs git checkout $BASE --
+          b base.zip
+      - shell: bash
+        run: python scripts/desktop_smoke.py change.zip --output smoke
+      - shell: bash
+        if: always()
+        run: unset JAVA_TOOL_OPTIONS; python .ci/bench.py 8 base.zip change.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows, path: smoke }
