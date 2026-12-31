@@ -13,10 +13,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, ref: change, copy: 1, tasks: ":shared:desktopTest --continue", loop: 1 }
-          - { os: ubuntu-latest, ref: base, copy: 1, tasks: ":shared:desktopTest --continue", loop: 1 }
-          - { os: ubuntu-latest, ref: change, copy: 1, tasks: ":shared:testServerWithoutReflection --tests '*DeviceConnectManagerIntegrationTest*'", loop: 12 }
-          - { os: ubuntu-latest, ref: base, copy: 1, tasks: ":shared:testServerWithoutReflection --tests '*DeviceConnectManagerIntegrationTest*'", loop: 12 }
+          - { os: ubuntu-latest, ref: base, copy: 1, tasks: ":shared:testServerWithoutReflection --tests '*DeviceConnectManagerIntegrationTest*'", loop: 40 }
+          - { os: ubuntu-latest, ref: change, copy: 1, tasks: ":shared:testServerWithoutReflection --tests '*DeviceConnectManagerIntegrationTest*'", loop: 40 }
+          - { os: ubuntu-latest, ref: base, copy: 2, tasks: ":shared:testServerWithoutReflection --tests '*DeviceConnectManagerIntegrationTest*'", loop: 40 }
+          - { os: ubuntu-latest, ref: change, copy: 2, tasks: ":shared:testServerWithoutReflection --tests '*DeviceConnectManagerIntegrationTest*'", loop: 40 }
+          - { os: ubuntu-latest, ref: base, copy: 3, tasks: ":shared:testServerWithoutReflection --tests '*DeviceConnectManagerIntegrationTest*'", loop: 40 }
+          - { os: ubuntu-latest, ref: change, copy: 3, tasks: ":shared:testServerWithoutReflection --tests '*DeviceConnectManagerIntegrationTest*'", loop: 40 }
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive, fetch-depth: 0 }
