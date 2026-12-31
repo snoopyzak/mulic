@@ -403,8 +403,10 @@ fun HomeContent(
         }
 
         if (showCustomizeHome) {
+            // The displayed shelves leave out hidden sections, which must stay listed to be turned back on.
+            val allShelves = remember(uiState, text) { HomeShelfBuilder.build(uiState, text, includeHidden = true) }
             MulicHomeCustomizeDialog(
-                shelves = effectiveShelves,
+                shelves = allShelves,
                 hiddenTabsRaw = hiddenTabsRaw,
                 onDismiss = { showCustomizeHome = false },
             )
