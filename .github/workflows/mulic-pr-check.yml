@@ -1,6 +1,9 @@
 name: Mulic PR Check
 
 on:
+  push:
+    branches:
+      - test/library-and-home
   pull_request:
     branches:
       - mulic
